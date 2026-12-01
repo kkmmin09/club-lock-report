@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>동시 신청 막기 보고서</title>
+  <style>
+    body { margin: 0; padding: 32px 16px; font-family: "Pretendard", "Noto Sans KR", sans-serif; background: #f3f1fb; color: #1f1d2b; line-height: 1.7; }
+    main { max-width: 760px; margin: 0 auto; }
+    section { background: #fff; border-radius: 16px; padding: 20px 24px; margin-bottom: 18px; box-shadow: 0 6px 20px rgba(40, 20, 120, 0.06); }
+    h1 { margin: 0 0 4px; }
+    h2 { margin-top: 0; font-size: 19px; color: #6c4cf1; }
+    .btn { display: inline-block; padding: 10px 18px; border-radius: 10px; background: #6c4cf1; color: #fff; text-decoration: none; font-weight: 700; }
+    .compare { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+    .compare img { width: 100%; border: 1px solid #e4e1ef; border-radius: 10px; }
+    table { width: 100%; border-collapse: collapse; font-size: 14px; }
+    th, td { border: 1px solid #e4e1ef; padding: 8px; text-align: left; vertical-align: top; }
+    th { background: #ece7fe; }
+    pre { background: #1f1d2b; color: #f3f1fb; padding: 14px; border-radius: 10px; overflow-x: auto; font-size: 13px; }
+    @media (max-width: 600px) { .compare { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <main>
+    <section>
+      <h1>🎯 동아리 신청 : 동시 신청 막기 보고서</h1>
+      <p>작성자 : 여기에 닉네임 또는 번호</p>
+      <a class="btn" href="https://script.google.com/a/macros/sungil-i.kr/s/AKfycbyVkMgUCM29iy8_V-eWUyWF2j5NnTopzSZTO1E414cVuQKO8sts3jzVkxCAr6KXDnXT/exec" target="_blank">내 동아리 신청 서비스 열기</a>
+    </section>
+
+    <section>
+      <h2>1. 무슨 문제가 있었나?</h2>
+      <p>"동아리 시트를 찾을 수 없습니다" 오류가 있었습니다.</p>
+      <p> 원인은 코드는 잘 작성 되어있었는데 구글 스프레드시트 제목을 바꾸지 않아서 생긴 문제 였습니다.</p>
+      <p>이 문제를 부르는 용어 : 경쟁 상태</p>
+    </section>
+
+    <section>
+      <h2>2. 해결 아이디어</h2>
+      <p> 탭이름을 동아리, 신청으로 바꿨습니다.</p>
+    </section>
+
+    <section>
+      <h2>3. 코드로는 이렇게</h2>
+      <pre><code>function applyClub(form) {
+  // (1) 입력값 검사 — 시트를 보지 않으므로 잠금 밖에 있어도 된다
+  const studentId = String(form.studentId || '').trim();
+  const name      = String(form.name || '').trim();
+  const clubName  = String(form.club || '').trim();
+
+  if (!/^\d{5}$/.test(studentId))          throw new Error('학번은 숫자 5자리로 입력하세요. (예: 20315)');
+  if (name.length &lt; 2 || name.length &gt; 10) throw new Error('이름은 2~10자로 입력하세요.');
+
+  // (2) 잠금 얻기 — 모든 사용자가 함께 쓰는 '스크립트 잠금'
+  const lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) {                         // 최대 10초 동안 차례를 기다림
+    // 정해진 시간 안에 차례가 오지 않으면 잠금 없이 진행하지 않고 오류로 막는다
+    throw new Error('신청이 몰리고 있어요. 잠시 후 다시 신청해 주세요.');
+  }
+
+  try {
+    // ===== 🔒 잠금 구역 시작 : 여기부터는 한 번에 한 명만 =====
+
+    // (3) 읽기 + 확인 — 반드시 잠금 안에서 '지금' 시트를 읽는다
+    const club = readClubs_().find(c =&gt; c.name === clubName);
+    if (!club) throw new Error('없는 동아리입니다.');
+
+    const applies = readApplies_();
+
+    const mine = applies.find(r =&gt; r[APPLY.STUDENT_ID] === studentId);
+    if (mine) throw new Error('이미 "' + mine[APPLY.CLUB] + '" 동아리에 신청했습니다. 한 사람은 한 동아리만 신청할 수 있어요.');
+
+    const count = applies.filter(r =&gt; r[APPLY.CLUB] === clubName).length;
+    if (count &gt;= club.capacity) throw new Error('"' + clubName + '" 동아리는 정원이 다 찼습니다.');
+
+    if (SLOW_MODE) Utilities.sleep(3000);              // 🔬 실험용 : 확인과 저장 사이를 일부러 벌림
+
+    // (4) 저장
+    const time = Utilities.formatDate(new Date(), 'Asia/Seoul', 'yyyy-MM-dd HH:mm:ss.SSS');
+    getSheet_(SHEET_APPLY).appendRow([time, studentId, toSafe_(name), clubName]);
+
+    SpreadsheetApp.flush();                            // 저장을 시트에 확실히 반영한 뒤에 잠금을 푼다
+
+    // ===== 🔓 잠금 구역 끝 =====
+  } finally {
+    lock.releaseLock();                                // 위에서 오류가 나도 잠금은 반드시 풀린다
+  }
+
+  return getClubs();                                   // 최신 인원을 돌려줌 (읽기만 하므로 잠금 밖)
+}</code></pre>
+      <table>
+        <tr><th>코드</th><th>하는 일</th><th>없으면?</th></tr>
+        <tr><td>getScriptLock()</td><td>모든 사용자가 같이 쓰는 잠금(열쇠)을 가져온다.</td><td>같이 쓰는 열쇠가 없어서 여러 명이 동시에 들어오고, 정원 초과나 중복 신청이 생길 수 있다.</td></tr>
+        <tr><td>tryLock / waitLock</td><td>열쇠를 실제로 잡는 줄이다. 다른 사람이 쓰고 있으면 정해진 시간 동안 차례를 기다린다.</td><td>열쇠를 잡지 않으니 잠금이 의미가 없다. 두 명이 동시에 확인하고 둘 다 저장해서 정원을 넘길 수 있다.</td></tr>
+        <tr><td>잠금 안에서 다시 읽기</td><td>내 차례가 왔을 때의 최신 시트를 읽고 정원과 중복을 확인한다.</td><td>기다리는 동안 바뀐 내용을 모르고 예전 데이터로 확인하게 된다. 그래서 잠금을 걸어도 정원 초과가 생길 수 있다.</td></tr>
+        <tr><td>flush()</td><td>방금 저장한 내용을 시트에 바로 반영한다.</td><td>저장이 반영되기 전에 잠금이 풀릴 수 있다. 그러면 다음 사람이 그 신청을 못 보고 인원을 잘못 셀 수 있다.</td></tr>
+        <tr><td>finally + releaseLock()</td><td>성공하든 오류가 나든 잠금을 반드시 풀어 준다.</td><td>오류가 나면 잠금이 안 풀리고 남아서, 다른 사람들이 계속 기다리다가 신청에 실패한다.</td></tr>
+      </table>
+    </section>
+
+    <section>
+      <h2>4. 실험 결과 : 잠금 전 vs 잠금 후</h2>
+      <div class="compare">
+        <figure><img src="before.png" alt="잠금 전 신청 시트"><figcaption>잠금 전 : 4명 저장 (정원 3명 초과)</figcaption></figure>
+        <figure><img src="after.png" alt="잠금 후 신청 시트"><figcaption>잠금 후 : 3명 저장 (정원 3명 딱 맞음)</figcaption></figure>
+      </div>
+      <p><b>잠금으로 얻은 것</b> : 여러 명이 동시에 신청해도 한 번에 한 명씩 처리되기 때문에 정원 초과나 중복 신청이 생기지 않는다.</p>
+      <p><b>잠금으로 잃은 것</b> : 한 명씩 차례로 처리하니까 사람이 몰리면 기다려야 해서 신청이 느려진다.</p>
+    </section>
+
+    <section>
+      <h2>5. 화면과 서버의 역할</h2>
+      <ul>
+        <li><b>화면</b> : 학번, 이름, 동아리를 입력받아 서버에 보내고, 돌려받은 결과나 오류 메시지를 보여준다.</li>
+        <li><b>서버</b> : 입력값을 검사하고, 잠금을 건 상태에서 정원과 중복을 확인한 뒤 시트에 저장한다.</li>
+      </ul>
+    </section>
+
+    <section>
+      <h2>6. AI 활용 기록</h2>
+      <p><b>도움이 된 프롬프트 1</b> : 보고서의 "내 동아리 신청 서비스 열기" 버튼을 눌러도 신청 화면이 안 열릴 때 AI에게 물어봤더니, 어떻게 고치면 되는지 방법을 알려 줌<br>왜 좋았나 : 버튼에 내 신청 화면 주소가 아직 안 들어가 있다는 걸 알려 주고, 어디를 어떻게 고치면 되는지 하나씩 차례로 알려 줘서 바로 고칠 수 있었다.</p>
+      <p><b>도움이 된 프롬프트 2</b> : 코드를 고쳤는데도 신청 화면에 반영이 안 될 때 AI에게 물어봤더니, 스프레드시트 아래쪽 시트 이름을 바꾸지 않아서 생긴 문제라고 알려 줌<br>왜 좋았나 : 나는 코드가 틀린 줄 알았는데, 화면에 뜬 안내 문구를 보고 진짜 원인은 시트 이름이라는 걸 알려 줘서 코드를 괜히 고치지 않고 빨리 해결할 수 있었다.</p>
+      <p><b>AI 코드에서 고친 부분</b> : 실험할 때 일부러 느리게 만드는 설정을 꺼 둔 상태에서 켠 상태로 바꿈. 잠금을 건 뒤에도 정원이 지켜지는지 실험해 보기 위해서.</p>
+    </section>
+  </main>
+</body>
+</html>
